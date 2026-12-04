@@ -19,8 +19,8 @@ extract_all_features <- function(daily_data, metadata = NULL, n_days = 10) {
   trajectory <- extract_trajectory_features(daily_data, n_days)
   features <- cbind(features, trajectory)
 
-  # Theater features
-  theater <- extract_theater_features(daily_data)
+  # Theater features (strictly restricted to first n_days to prevent future leakage)
+  theater <- extract_theater_features(daily_data, n_days = n_days)
   features <- cbind(features, theater)
 
   # Temporal features
@@ -184,15 +184,20 @@ extract_trajectory_features <- function(daily_data, n_days = 10) {
 #' Extract theater-related features
 #'
 #' @param daily_data Data frame with daily box office
+#' @param n_days Number of opening days to consider (default: 10). Restricts
+#'   theater counts strictly to `day_number <= n_days` to prevent future leakage.
 #' @return Data frame with theater features
 #' @keywords internal
-extract_theater_features <- function(daily_data) {
+extract_theater_features <- function(daily_data, n_days = 10) {
 
   if (is.null(daily_data) || nrow(daily_data) == 0 || !"theaters" %in% names(daily_data)) {
     return(data.frame(row.names = 1))
   }
 
   daily_data <- daily_data[order(daily_data$day_number), ]
+  if (!is.null(n_days) && is.finite(n_days) && "day_number" %in% names(daily_data)) {
+    daily_data <- daily_data[daily_data$day_number <= n_days, ]
+  }
   theaters <- daily_data$theaters[!is.na(daily_data$theaters)]
 
   if (length(theaters) == 0) {

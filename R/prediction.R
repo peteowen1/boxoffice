@@ -64,43 +64,75 @@ train_projection_model <- function(
   # Keep only numeric columns
   feature_cols <- feature_cols[vapply(feature_matrix[feature_cols], is.numeric, logical(1))]
 
-  X <- as.matrix(feature_matrix[, feature_cols])
-
-  # Handle any remaining NAs
-  X[is.na(X)] <- 0
+  X <- as.matrix(feature_matrix[, feature_cols, drop = FALSE])
+  storage.mode(X) <- "double"
 
   if (verbose) {
-    cli::cli_alert_info("Training with {nrow(X)} films and {ncol(X)} features")
+    cli::cli_alert_info("Training with {nrow(X)} films and {ncol(X)} features (native NA)")
   }
 
-  # Create DMatrix
-  dtrain <- xgboost::xgb.DMatrix(data = X, label = y)
+  # Create DMatrix preserving native NAs for exact train/serve parity
+  dtrain <- xgboost::xgb.DMatrix(data = X, label = y, missing = NA)
 
-  # XGBoost parameters
+  # Regularised hist XGBoost parameters
   params <- list(
     objective = "reg:squarederror",
     eval_metric = "rmse",
-    max_depth = 6,
-    eta = 0.1,
+    tree_method = "hist",
+    max_depth = 4L,
+    eta = 0.05,
+    min_child_weight = 5,
+    lambda = 3.0,
     subsample = 0.8,
     colsample_bytree = 0.8
   )
 
-  # Cross-validation to find optimal rounds
-  if (verbose) {
-    cli::cli_alert_info("Running {cv_folds}-fold cross-validation...")
+  # Temporal year-grouped CV when year is available (prevents same-year leakage)
+  folds <- NULL
+  if ("year" %in% names(feature_matrix) && length(unique(stats::na.omit(feature_matrix$year))) >= cv_folds) {
+    yrs <- sort(unique(stats::na.omit(feature_matrix$year)))
+    yr_grp <- stats::setNames(((seq_along(yrs) - 1L) %% cv_folds) + 1L, as.character(yrs))
+    g_id <- yr_grp[as.character(feature_matrix$year)]
+    g_id[is.na(g_id)] <- 1L
+    folds <- lapply(seq_len(cv_folds), function(k) which(g_id == k))
+    folds <- Filter(function(idx) length(idx) > 0L, folds)
   }
 
-  cv_result <- xgboost::xgb.cv(
+  # Cross-validation to find optimal rounds
+  if (verbose) {
+    cli::cli_alert_info("Running {cv_folds}-fold {if (!is.null(folds)) 'year-grouped ' else ''}cross-validation...")
+  }
+
+  cv_args <- list(
     params = params,
     data = dtrain,
-    nrounds = 500,
-    nfold = cv_folds,
-    early_stopping_rounds = 20,
+    nrounds = 500L,
+    early_stopping_rounds = 25L,
+    prediction = TRUE,
     verbose = 0
   )
+  if (!is.null(folds) && length(folds) >= 2L) {
+    cv_args$folds <- folds
+  } else {
+    cv_args$nfold <- cv_folds
+  }
+  cv_result <- do.call(xgboost::xgb.cv, cv_args)
 
-  best_nrounds <- cv_result$best_iteration
+  best_nrounds <- if (!is.null(cv_result$early_stop$best_iteration)) {
+    cv_result$early_stop$best_iteration
+  } else if (!is.null(cv_result$best_iteration)) {
+    cv_result$best_iteration
+  } else {
+    which.min(cv_result$evaluation_log$test_rmse_mean)
+  }
+
+  # Duan smearing factor from OOF log-space residuals (unbiased dollar expectation)
+  smearing_factor <- 1.0
+  if (target_transform == "log" && !is.null(cv_result$pred)) {
+    resid_oof <- y - as.numeric(cv_result$pred)
+    sm <- mean(exp(pmin(pmax(resid_oof, -4), 4)), na.rm = TRUE)
+    if (is.finite(sm) && sm > 0.5 && sm < 2.5) smearing_factor <- sm
+  }
 
   if (verbose) {
     cli::cli_alert_success("Best iteration: {best_nrounds}")
@@ -110,7 +142,7 @@ train_projection_model <- function(
   model <- xgboost::xgb.train(
     params = params,
     data = dtrain,
-    nrounds = best_nrounds,
+    nrounds = max(1L, as.integer(best_nrounds)),
     verbose = 0
   )
 
@@ -123,6 +155,8 @@ train_projection_model <- function(
     feature_cols = feature_cols,
     target = target,
     target_transform = target_transform,
+    smearing_factor = smearing_factor,
+    native_na = TRUE,
     n_days = n_days,
     n_samples = nrow(X),
     best_iteration = best_nrounds,
@@ -160,27 +194,31 @@ project_total_gross <- function(model, features, confidence_level = 0.95) {
     cli::cli_abort("Package 'xgboost' is required")
   }
 
-  # Prepare features
+  # Prepare features (respect native_na for train/serve parity)
   X <- as.matrix(features[, model$feature_cols, drop = FALSE])
-  X[is.na(X)] <- 0
+  storage.mode(X) <- "double"
+  if (!isTRUE(model$native_na)) {
+    X[is.na(X)] <- 0
+  }
 
-  dtest <- xgboost::xgb.DMatrix(data = X)
+  dtest <- xgboost::xgb.DMatrix(data = X, missing = NA)
 
   # Get prediction
   pred <- predict(model$model, dtest)
 
-  # Transform back if needed
+  # Transform back if needed (applying Duan smearing on log-space expectations)
+  smear <- if (!is.null(model$smearing_factor) && is.finite(model$smearing_factor)) model$smearing_factor else 1.0
+  has_w1 <- "weekend1_gross" %in% names(features) && is.finite(features$weekend1_gross[1])
   if (model$target_transform == "log") {
-    pred_gross <- exp(pred) - 1
-  } else if (model$target == "multiplier" && "weekend1_gross" %in% names(features)) {
+    pred_gross <- exp(pred) * smear - 1
+  } else if (model$target == "multiplier" && has_w1) {
     # Convert multiplier to gross
     pred_gross <- pred * features$weekend1_gross
   } else {
     pred_gross <- pred
   }
 
-  # Estimate confidence interval using CV RMSE
-  # Approximate: prediction +/- z * rmse
+  # Estimate confidence interval using CV RMSE in matching units!
   z <- stats::qnorm((1 + confidence_level) / 2)
   rmse <- model$cv_rmse
 
@@ -188,6 +226,10 @@ project_total_gross <- function(model, features, confidence_level = 0.95) {
     # Transform intervals from log-space
     lower <- exp(pred - z * rmse) - 1
     upper <- exp(pred + z * rmse) - 1
+  } else if (model$target == "multiplier" && has_w1) {
+    # RMSE is in multiplier units: scale bounds by weekend1_gross to dollar units!
+    lower <- pmax(0, pred - z * rmse) * features$weekend1_gross
+    upper <- pmax(0, pred + z * rmse) * features$weekend1_gross
   } else {
     # RMSE is in the same units as the target — use additive intervals
     lower <- pred_gross - z * rmse
