@@ -4,10 +4,13 @@
 \alias{extract_theater_features}
 \title{Extract theater-related features}
 \usage{
-extract_theater_features(daily_data)
+extract_theater_features(daily_data, n_days = 10)
 }
 \arguments{
 \item{daily_data}{Data frame with daily box office}
+
+\item{n_days}{Number of opening days to consider (default: 10). Restricts
+theater counts strictly to \code{day_number <= n_days} to prevent future leakage.}
 }
 \value{
 Data frame with theater features
