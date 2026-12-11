@@ -36,7 +36,7 @@ discover_films(year)            → film index across BOM/Numbers/TMDB
 | `data_processing.R` | `merge_daily_data()`, `merge_metadata()`, `fill_missing_days()`, `calculate_multiplier()`, `calculate_opening_metrics()`, `validate_daily_data()` |
 | `wiki_buzz.R` | Zero-auth Wikimedia Pageviews client: `fetch_wiki_pageviews()`, `compute_pre_release_wiki_buzz()` (strictly pre-release Day-0 buzz features). Standalone: not yet called by `train_projection_model()` |
 | `cache.R` | Disk cache via `boxoffice_cache_dir()` — defaults to `tools::R_user_dir("boxoffice", "cache")` |
-| `rate_limiting.R` | `create_scrape_session()` + per-request throttling |
+| `rate_limiting.R` | `delay_with_jitter()`, `fetch_html()` (fixed per-call delay), `batch_scrape_daily()` |
 | `utils.R` | Parsing/standardising helpers: `parse_currency()`, `parse_date_flexible()`, `standardize_distributor()`, etc. |
 | `data.R` | Roxygen for the packaged datasets `boxoffice_films`, `boxoffice_daily`, `cpi_annual` |
 | `globals.R` | NSE declarations for `R CMD check` |
@@ -53,7 +53,7 @@ discover_films(year)            → film index across BOM/Numbers/TMDB
 
 - **Two sources, two ID systems** — BOM uses its own film IDs (alphanumeric), Numbers uses URL slugs. `match_films_across_sources()` joins by normalised title + year + lead actor. Always pass `source = "bom"` or `"numbers"` explicitly when calling per-source scrapers.
 - **Daily data may have gaps** — wide weekends, holiday closures, missing weekdays for limited releases. `fill_missing_days()` interpolates with `validate_daily_data()` flagging suspicious zero-runs.
-- **Per-day rate limiting** — `create_scrape_session()` wraps an httr session with throttle config; never call scrapers in parallel without sharing the session, or BOM will rate-limit.
+- **Per-day rate limiting** — `fetch_html()` sleeps a jittered 1 s before every request; do not call scrapers in parallel, or BOM will rate-limit.
 - **NAMESPACE auto-generated** — never edit; use `@export` + `devtools::document()`.
 
 ## Data Locations

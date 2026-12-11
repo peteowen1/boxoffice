@@ -204,45 +204,6 @@ get_distributor_tier <- function(distributor) {
   )
 }
 
-#' Check if a date is a holiday period
-#'
-#' Identifies major US holiday periods that affect box office.
-#'
-#' @param date Date vector
-#' @return Logical vector
-#' @keywords internal
-is_holiday_period <- function(date) {
-  month <- lubridate::month(date)
-  day <- lubridate::day(date)
-
-  # Thanksgiving week (late November)
-  thanksgiving <- month == 11 & day >= 20
-
-  # Christmas/New Year (Dec 15 - Jan 5)
-  christmas <- (month == 12 & day >= 15) | (month == 1 & day <= 5)
-
-  # Memorial Day weekend (late May)
-  memorial <- month == 5 & day >= 24
-
-  # July 4th period
-  july4 <- month == 7 & day >= 1 & day <= 7
-
-  # Labor Day (early September)
-  labor <- month == 9 & day <= 7
-
-  thanksgiving | christmas | memorial | july4 | labor
-}
-
-#' Check if a date is in summer movie season
-#'
-#' @param date Date vector
-#' @return Logical vector
-#' @keywords internal
-is_summer_season <- function(date) {
-  month <- lubridate::month(date)
-  month >= 5 & month <= 8
-}
-
 #' Find the opening weekend rows in daily data
 #'
 #' Returns the row indices corresponding to the first Fri-Sat-Sun window.
