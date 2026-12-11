@@ -53,7 +53,7 @@ discover_films(year)            → film index across BOM/Numbers/TMDB
 
 - **Two sources, two ID systems** — BOM uses its own film IDs (alphanumeric), Numbers uses URL slugs. `match_films_across_sources()` joins by normalised title + year + lead actor. Always pass `source = "bom"` or `"numbers"` explicitly when calling per-source scrapers.
 - **Daily data may have gaps** — wide weekends, holiday closures, missing weekdays for limited releases. `fill_missing_days()` interpolates with `validate_daily_data()` flagging suspicious zero-runs.
-- **Per-day rate limiting** — `fetch_html()` sleeps a jittered 1 s before every request; do not call scrapers in parallel, or BOM will rate-limit.
+- **Per-day rate limiting**: `fetch_html()` sleeps a jittered 1 s before every request; do not call scrapers in parallel, or BOM will rate-limit.
 - **NAMESPACE auto-generated** — never edit; use `@export` + `devtools::document()`.
 
 ## Data Locations
