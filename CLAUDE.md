@@ -6,7 +6,7 @@ R package for scraping daily box office data from Box Office Mojo (BOM) and The 
 
 Standard `devtools::load_all()` / `document()` / `check()` workflow (NAMESPACE is auto-generated — never edit manually).
 
-No `tests/` directory — verify changes by running `data-raw/download_sample_data.R` (or the other `data-raw/` scripts) against the live BOM/Numbers sites.
+Run `devtools::test()` for the offline testthat suite in `tests/testthat/` (data processing, features, inflation, causal prediction, utils, wiki buzz). The `data-raw/` scripts (e.g. `download_sample_data.R`) remain live-site smoke checks against BOM/Numbers.
 
 ## Pipeline
 
@@ -20,7 +20,7 @@ discover_films(year)            → film index across BOM/Numbers/TMDB
   → project_theatrical_run()    → per-film projection (total + day-by-day trajectory)
 ```
 
-47 exports across 13 R files. The pipeline is designed for **batch historical builds** (`build_historical_dataset()` covers 1980→present) and **single-film projection** (`project_theatrical_run()` for new releases).
+36 exports across 14 R files. The pipeline is designed for **batch historical builds** (`build_historical_dataset()` covers 1980→present) and **single-film projection** (`project_theatrical_run()` for new releases).
 
 ## Module Map
 
@@ -34,10 +34,11 @@ discover_films(year)            → film index across BOM/Numbers/TMDB
 | `features.R` | Five extractor families: opening, trajectory, theater, temporal, categorical |
 | `prediction.R` | `train_projection_model()`, `project_total_gross()`, `project_daily_trajectory()` |
 | `data_processing.R` | `merge_daily_data()`, `merge_metadata()`, `fill_missing_days()`, `calculate_multiplier()`, `calculate_opening_metrics()`, `validate_daily_data()` |
+| `wiki_buzz.R` | Zero-auth Wikimedia Pageviews client: `fetch_wiki_pageviews()`, `compute_pre_release_wiki_buzz()` (strictly pre-release Day-0 buzz features). Standalone: not yet called by `train_projection_model()` |
 | `cache.R` | Disk cache via `boxoffice_cache_dir()` — defaults to `tools::R_user_dir("boxoffice", "cache")` |
-| `rate_limiting.R` | `create_scrape_session()` + per-request throttling |
+| `rate_limiting.R` | `delay_with_jitter()`, `fetch_html()` (fixed per-call delay), `batch_scrape_daily()` |
 | `utils.R` | Parsing/standardising helpers: `parse_currency()`, `parse_date_flexible()`, `standardize_distributor()`, etc. |
-| `data.R` | Roxygen for the `top_actors` packaged dataset |
+| `data.R` | Roxygen for the packaged datasets `boxoffice_films`, `boxoffice_daily`, `cpi_annual` |
 | `globals.R` | NSE declarations for `R CMD check` |
 
 ## Caching
@@ -52,7 +53,7 @@ discover_films(year)            → film index across BOM/Numbers/TMDB
 
 - **Two sources, two ID systems** — BOM uses its own film IDs (alphanumeric), Numbers uses URL slugs. `match_films_across_sources()` joins by normalised title + year + lead actor. Always pass `source = "bom"` or `"numbers"` explicitly when calling per-source scrapers.
 - **Daily data may have gaps** — wide weekends, holiday closures, missing weekdays for limited releases. `fill_missing_days()` interpolates with `validate_daily_data()` flagging suspicious zero-runs.
-- **Per-day rate limiting** — `create_scrape_session()` wraps an httr session with throttle config; never call scrapers in parallel without sharing the session, or BOM will rate-limit.
+- **Per-day rate limiting**: `fetch_html()` sleeps a jittered 1 s before every request; do not call scrapers in parallel, or BOM will rate-limit.
 - **NAMESPACE auto-generated** — never edit; use `@export` + `devtools::document()`.
 
 ## Data Locations
