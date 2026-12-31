@@ -4,7 +4,12 @@
 \alias{extract_all_features}
 \title{Extract all features for prediction}
 \usage{
-extract_all_features(daily_data, metadata = NULL, n_days = 10)
+extract_all_features(
+  daily_data,
+  metadata = NULL,
+  n_days = 10,
+  wiki_buzz = NULL
+)
 }
 \arguments{
 \item{daily_data}{Data frame with daily box office}
@@ -12,6 +17,10 @@ extract_all_features(daily_data, metadata = NULL, n_days = 10)
 \item{metadata}{List with film metadata}
 
 \item{n_days}{Number of opening days to use as features (default: 10)}
+
+\item{wiki_buzz}{Optional 1-row data frame from \code{\link[=compute_pre_release_wiki_buzz]{compute_pre_release_wiki_buzz()}}
+carrying strictly pre-release Wikipedia buzz features (\code{log_views_7d},
+\code{log_views_28d}, \code{buzz_accel}, \code{peak_day_views_28d}).}
 }
 \value{
 Data frame with one row containing all features

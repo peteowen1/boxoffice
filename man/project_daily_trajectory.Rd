@@ -7,7 +7,8 @@
 project_daily_trajectory(
   daily_data,
   days_ahead = 120,
-  method = "weekday_adjusted"
+  method = "weekday_adjusted",
+  clamp_decay = TRUE
 )
 }
 \arguments{
