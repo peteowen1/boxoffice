@@ -258,7 +258,8 @@ project_total_gross <- function(model, features, confidence_level = 0.95) {
 project_daily_trajectory <- function(
     daily_data,
     days_ahead = 120,
-    method = "weekday_adjusted"
+    method = "weekday_adjusted",
+    clamp_decay = TRUE
 ) {
   if (is.null(daily_data) || nrow(daily_data) < 7) {
     cli::cli_abort("Need at least 7 days of data for trajectory projection")
@@ -271,10 +272,14 @@ project_daily_trajectory <- function(
   log_gross <- log(daily_data$daily_gross + 1)
 
   if (method == "exponential") {
-    # log(y) = a - b*day
+    # log(y) = a + b*day
     fit <- stats::lm(log_gross ~ daily_data$day_number)
-    a <- stats::coef(fit)[1]
-    b <- stats::coef(fit)[2]
+    a <- unname(stats::coef(fit)[1])
+    b <- unname(stats::coef(fit)[2])
+    if (isTRUE(clamp_decay) && (is.na(b) || b > -0.01)) {
+      b <- -0.02
+      a <- stats::median(log_gross - b * daily_data$day_number, na.rm = TRUE)
+    }
 
     # Project forward
     future_days <- seq(last_day + 1, last_day + days_ahead)
@@ -282,49 +287,72 @@ project_daily_trajectory <- function(
     projected_gross <- exp(projected_log) - 1
 
   } else if (method == "power_law") {
-    # log(y) = a - b*log(day)
+    # log(y) = a + b*log(day)
     log_day <- log(daily_data$day_number)
     fit <- stats::lm(log_gross ~ log_day)
-    a <- stats::coef(fit)[1]
-    b <- stats::coef(fit)[2]
+    a <- unname(stats::coef(fit)[1])
+    b <- unname(stats::coef(fit)[2])
+    if (isTRUE(clamp_decay) && (is.na(b) || b > -0.05)) {
+      b <- -0.50
+      a <- stats::median(log_gross - b * log_day, na.rm = TRUE)
+    }
 
     future_days <- seq(last_day + 1, last_day + days_ahead)
     projected_log <- a + b * log(future_days)
     projected_gross <- exp(projected_log) - 1
 
   } else if (method == "weekday_adjusted") {
-    # Exponential decay with weekday adjustment
-    fit <- stats::lm(log_gross ~ daily_data$day_number)
-    a <- stats::coef(fit)[1]
-    b <- stats::coef(fit)[2]
-
-    # Calculate weekday factors
-    if ("day_of_week" %in% names(daily_data)) {
-      daily_data$residual <- log_gross - (a + b * daily_data$day_number)
-      weekday_factors <- stats::aggregate(residual ~ day_of_week, daily_data, mean)
-    } else {
-      weekday_factors <- data.frame(day_of_week = character(0), residual = numeric(0))
-    }
-
-    # Project forward
+    # Joint log-linear decay + day-of-week model eliminates weekend-bookend slope bias
     future_days <- seq(last_day + 1, last_day + days_ahead)
-    projected_gross <- numeric(length(future_days))
-
-    # Infer last date for weekday calculation
     if ("date" %in% names(daily_data)) {
       last_date <- max(daily_data$date, na.rm = TRUE)
       future_dates <- last_date + seq_along(future_days)
       future_dow <- weekdays(future_dates)
     } else {
-      # Assume Friday start
       future_dow <- rep(c("Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday"),
                         length.out = length(future_days))
     }
 
-    base_pred <- a + b * future_days
-    adj <- weekday_factors$residual[match(future_dow, weekday_factors$day_of_week)]
-    adj[is.na(adj)] <- 0
-    projected_gross <- exp(base_pred + adj) - 1
+    has_dow <- "day_of_week" %in% names(daily_data) && length(unique(stats::na.omit(daily_data$day_of_week))) >= 2L
+    if (has_dow) {
+      fit_df <- data.frame(
+        log_gross = log_gross,
+        day_number = daily_data$day_number,
+        day_of_week = factor(daily_data$day_of_week)
+      )
+      fit <- stats::lm(log_gross ~ day_number + day_of_week, data = fit_df)
+      b <- unname(stats::coef(fit)["day_number"])
+      if (isTRUE(clamp_decay) && (is.na(b) || b > -0.01)) {
+        # Expanding limited release: clamp decay slope to gentle theatrical falloff
+        b <- -0.02
+        adj_resid <- log_gross - b * daily_data$day_number
+        a <- mean(adj_resid, na.rm = TRUE)
+        weekday_factors <- stats::aggregate(adj_resid - a ~ daily_data$day_of_week, FUN = mean)
+        names(weekday_factors) <- c("day_of_week", "residual")
+        adj <- weekday_factors$residual[match(future_dow, weekday_factors$day_of_week)]
+        adj[is.na(adj)] <- 0
+        projected_gross <- exp(a + b * future_days + adj) - 1
+      } else {
+        # Extract demeaned weekday offsets cleanly for unseen/all weekdays
+        pred_obs <- stats::predict(fit, newdata = fit_df)
+        a_base <- mean(pred_obs - b * fit_df$day_number, na.rm = TRUE)
+        dow_resid <- pred_obs - (a_base + b * fit_df$day_number)
+        weekday_factors <- stats::aggregate(dow_resid ~ daily_data$day_of_week, FUN = mean)
+        names(weekday_factors) <- c("day_of_week", "residual")
+        adj <- weekday_factors$residual[match(future_dow, weekday_factors$day_of_week)]
+        adj[is.na(adj)] <- 0
+        projected_gross <- exp(a_base + b * future_days + adj) - 1
+      }
+    } else {
+      fit <- stats::lm(log_gross ~ daily_data$day_number)
+      a <- unname(stats::coef(fit)[1])
+      b <- unname(stats::coef(fit)[2])
+      if (isTRUE(clamp_decay) && (is.na(b) || b > -0.01)) {
+        b <- -0.02
+        a <- stats::median(log_gross - b * daily_data$day_number, na.rm = TRUE)
+      }
+      projected_gross <- exp(a + b * future_days) - 1
+    }
   }
 
   # Ensure non-negative

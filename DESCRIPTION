@@ -18,7 +18,6 @@ Encoding: UTF-8
 LazyData: true
 LazyDataCompression: xz
 Roxygen: list(markdown = TRUE)
-RoxygenNote: 7.3.3
 Imports:
     rvest (>= 1.0.0),
     httr2 (>= 1.0.0),
@@ -40,3 +39,4 @@ Suggests:
 Depends:
     R (>= 4.1.0)
 Config/testthat/edition: 3
+Config/roxygen2/version: 8.1.2

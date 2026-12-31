@@ -38,3 +38,45 @@ test_that("project_total_gross scales multiplier confidence intervals to dollar 
   expect_lt(pr$lower_bound, pr$predicted_total)
   expect_gt(pr$upper_bound, pr$predicted_total)
 })
+
+test_that("project_daily_trajectory jointly removes weekend-bookend slope bias and clamps expansion", {
+  # 10-day Fri..Sun window with exact true decay -0.06/day and strong weekend boost
+  dates <- seq.Date(as.Date("2025-07-04"), by = "day", length.out = 10) # starts Friday
+  dow <- weekdays(dates)
+  dow_log <- ifelse(dow %in% c("Friday", "Saturday", "Sunday"), 0.8, 0.0)
+  true_slope <- -0.06
+  d <- data.frame(
+    date = dates,
+    day_number = 1:10,
+    day_of_week = dow,
+    daily_gross = exp(15.0 + true_slope * (1:10) + dow_log) - 1
+  )
+  proj <- project_daily_trajectory(d, days_ahead = 14, method = "weekday_adjusted")
+  # Day 15 (Friday, day 1 + 14) should match exact true decay exp(15 + (-0.06)*15 + 0.8) - 1
+  expected_d15 <- exp(15.0 + true_slope * 15 + 0.8) - 1
+  actual_d15 <- proj$daily_gross[proj$day_number == 15]
+  expect_equal(actual_d15, expected_d15, tolerance = 1e-4)
+
+  # Expanding limited release (positive early slope) must never explode to trillions
+  d_exp <- data.frame(
+    date = dates,
+    day_number = 1:10,
+    day_of_week = dow,
+    daily_gross = c(5e4, 6e4, 5.5e4, 2e4, 2e4, 2.2e4, 2.5e4, 8e5, 9e5, 7e5)
+  )
+  proj_exp <- project_daily_trajectory(d_exp, days_ahead = 120, method = "weekday_adjusted")
+  expect_true(all(is.finite(proj_exp$daily_gross)))
+  expect_lt(max(proj_exp$cumulative_gross), 1e9)
+})
+
+test_that("extract_all_features wires optional pre-release wiki_buzz cleanly", {
+  d <- data.frame(
+    day_number = 1:10,
+    daily_gross = seq(1e6, 2e5, length.out = 10),
+    theaters = rep(2500, 10)
+  )
+  wb <- data.frame(log_views_7d = 12.4, log_views_28d = 13.8, buzz_accel = 1.1, peak_day_views_28d = 95000, n_days_obs = 28L)
+  ft <- boxoffice:::extract_all_features(d, n_days = 10, wiki_buzz = wb)
+  expect_equal(ft$log_views_7d, 12.4)
+  expect_equal(ft$buzz_accel, 1.1)
+})

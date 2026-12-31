@@ -6,9 +6,12 @@
 #' @param daily_data Data frame with daily box office
 #' @param metadata List with film metadata
 #' @param n_days Number of opening days to use as features (default: 10)
+#' @param wiki_buzz Optional 1-row data frame from [compute_pre_release_wiki_buzz()]
+#'   carrying strictly pre-release Wikipedia buzz features (`log_views_7d`,
+#'   `log_views_28d`, `buzz_accel`, `peak_day_views_28d`).
 #' @return Data frame with one row containing all features
 #' @keywords internal
-extract_all_features <- function(daily_data, metadata = NULL, n_days = 10) {
+extract_all_features <- function(daily_data, metadata = NULL, n_days = 10, wiki_buzz = NULL) {
   features <- data.frame(row.names = 1)
 
   # Opening features
@@ -33,6 +36,19 @@ extract_all_features <- function(daily_data, metadata = NULL, n_days = 10) {
   if (!is.null(metadata)) {
     categorical <- extract_categorical_features(metadata)
     features <- cbind(features, categorical)
+  }
+
+  # Optional strictly pre-release Wikipedia buzz features (wiki_buzz.R)
+  if (!is.null(wiki_buzz) && is.data.frame(wiki_buzz) && nrow(wiki_buzz) >= 1L) {
+    buzz_cols <- intersect(
+      c("log_views_7d", "log_views_28d", "buzz_accel", "peak_day_views_28d", "n_days_obs"),
+      names(wiki_buzz)
+    )
+    if (length(buzz_cols) > 0L) {
+      b1 <- wiki_buzz[1L, buzz_cols, drop = FALSE]
+      rownames(b1) <- NULL
+      features <- cbind(features, b1)
+    }
   }
 
   features

@@ -36,5 +36,10 @@ to project full theatrical runs based on opening performance.
 \author{
 \strong{Maintainer}: Pete Olsen \email{pete@example.com}
 
+Authors:
+\itemize{
+  \item Pete Olsen \email{pete@example.com}
+}
+
 }
 \keyword{internal}
